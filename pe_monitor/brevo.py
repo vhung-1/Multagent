@@ -8,7 +8,8 @@ TIMEOUT = 30
 
 
 def send_email(api_key: str, sender_email: str, sender_name: str,
-               recipients: list[str], subject: str, html_content: str) -> dict:
+               recipients: list[str], subject: str, html_content: str,
+               attachments: list[dict[str, str]] | None = None) -> dict:
     """Send a transactional HTML email. Raises on non-2xx."""
     if not api_key:
         raise RuntimeError("BREVO_API_KEY is not set")
@@ -21,6 +22,10 @@ def send_email(api_key: str, sender_email: str, sender_name: str,
         "subject": subject,
         "htmlContent": html_content,
     }
+    if attachments:
+        if sum(len(a["content"]) for a in attachments) > 12_000_000:
+            raise ValueError("Chart attachments exceed the safe 12 MB payload cap")
+        payload["attachment"] = attachments
     resp = requests.post(
         API_URL,
         headers={"api-key": api_key, "content-type": "application/json",
