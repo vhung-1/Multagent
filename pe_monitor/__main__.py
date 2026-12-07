@@ -13,6 +13,8 @@ The GitHub Action runs `check` (gate) -> `build` -> commit charts+state -> `send
 from __future__ import annotations
 
 import argparse
+import base64
+from pathlib import Path
 import json
 import os
 import sys
@@ -93,16 +95,20 @@ def _build(cfg: Config) -> dict:
     for cid, fp in chart_files.items():
         if mode == "url":
             chart_src[cid] = f"{base}/{os.path.basename(fp)}"
-        else:
+        elif mode != "attachment":
             chart_src[cid] = charts.to_data_uri(fp)
 
     subject, html = render.render_email(dash, single, pairs, cfg, chart_src)
 
+    if mode == "attachment" and chart_files:
+        html = '<p style="font:14px Arial">Signal charts are attached to this email.</p>' + html
     html_path = os.path.join(cfg.out_dir, "email.html")
     with open(html_path, "w") as fh:
         fh.write(html)
     meta = {"subject": subject, "asof": dash.asof,
             "n_single": len(single), "n_pairs": len(pairs)}
+    if mode == "attachment":
+        meta["chart_attachments"] = [str(Path(p)) for p in chart_files.values()]
     with open(os.path.join(cfg.out_dir, "meta.json"), "w") as fh:
         json.dump(meta, fh)
 
@@ -125,8 +131,10 @@ def _send(cfg: Config) -> None:
         print("No dislocations and SEND_WHEN_EMPTY=false; skipping email.")
         return
 
+    attachments = [{"name": Path(p).name, "content": base64.b64encode(Path(p).read_bytes()).decode("ascii")}
+                   for p in meta.get("chart_attachments", [])]
     res = send_email(cfg.brevo_api_key, cfg.mail_sender_email, cfg.mail_sender_name,
-                     cfg.mail_recipients, meta["subject"], html)
+                     cfg.mail_recipients, meta["subject"], html, attachments or None)
     print(f"sent to {', '.join(cfg.mail_recipients)}: {res}")
 
 

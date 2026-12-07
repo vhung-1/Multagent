@@ -12,6 +12,7 @@ both hosted-URL and embedded-base64 modes.
 from __future__ import annotations
 
 import html
+import os
 
 from .analyze import PairAlert, SingleAlert
 from .config import Config
@@ -163,7 +164,7 @@ def render_email(dash: Dashboard, single: list[SingleAlert], pairs: list[PairAle
         f'(IC ≥ {cfg.pair_ic_min:.2f}, hit ≥ {cfg.pair_hit_min:.0f}%) qualify, flagged at '
         f'|z| ≥ {cfg.pair_z:.0f} or |dev| ≥ {cfg.pair_dev_pct:.0f}%. Long leg = the relatively '
         f'cheap side. Not investment advice.<br/>'
-        f'Source: <a href="{_esc(dash.base_url)}Relative_PE_Dashboard.html" '
+        f'Source: <a href="{_esc(os.environ.get("PE_DASHBOARD_URL") or dash.base_url + "Relative_PE_Dashboard.html")}" '
         f'style="color:#2563eb">interactive dashboard</a> · data as of {dash.asof}.'
         f'</div></td></tr>')
 
