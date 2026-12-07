@@ -9,6 +9,10 @@ on:
     - cron: "26 11 * * *"   # 11:26 UTC daily (~7am ET) — gate below skips no-new-data days
   workflow_dispatch:
     inputs:
+      private_dry_run:
+        description: "Build against authenticated PEhistory without sending or writing state"
+        type: boolean
+        default: false
       force:
         description: "Send even if the data hasn't changed"
         type: boolean
@@ -25,7 +29,8 @@ jobs:
   monitor:
     runs-on: ubuntu-latest
     env:
-      CHART_MODE: url
+      CHART_MODE: ${{ (vars.PE_PRIVATE_MODE == 'true' || inputs.private_dry_run) && 'attachment' || 'url' }}
+      PE_DASHBOARD_URL: ${{ vars.PE_DASHBOARD_URL }}
       # ---- thresholds (override here or leave for sensible defaults) ----
       SINGLE_Z: "2.0"
       SINGLE_MIN_PCT: "10"
@@ -41,6 +46,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Verify private cutover configuration
+        if: vars.PE_PRIVATE_MODE == 'true' || inputs.private_dry_run
+        env:
+          PEHISTORY_READ_TOKEN: ${{ secrets.PEHISTORY_READ_TOKEN }}
+        run: |
+          test -n "$PEHISTORY_READ_TOKEN" || { echo "::error::Set PEHISTORY_READ_TOKEN"; exit 1; }
+          test -n "$PE_DASHBOARD_URL" || { echo "::error::Set PE_DASHBOARD_URL"; exit 1; }
+      - name: Check out PEhistory with scoped read access
+        if: vars.PE_PRIVATE_MODE == 'true' || inputs.private_dry_run
+        uses: actions/checkout@v4
+        with:
+          repository: vhung-1/PEhistory
+          ref: main
+          token: ${{ secrets.PEHISTORY_READ_TOKEN }}
+          persist-credentials: false
+          path: _private_pe_source
+      - name: Set local input path
+        if: vars.PE_PRIVATE_MODE == 'true' || inputs.private_dry_run
+        run: echo 'PE_SOURCE_DIR=_private_pe_source' >> "$GITHUB_ENV"
+
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -53,17 +78,22 @@ jobs:
         run: python -m pe_monitor check
 
       - name: Build report + charts
-        if: steps.check.outputs.new_data == 'true' || inputs.force
+        if: steps.check.outputs.new_data == 'true' || inputs.force || inputs.private_dry_run
         run: python -m pe_monitor build
 
-      - name: Commit charts + state so URLs go live
-        if: steps.check.outputs.new_data == 'true' || inputs.force
+      - name: Send attachment edition
+        if: vars.PE_PRIVATE_MODE == 'true' && !inputs.private_dry_run && (steps.check.outputs.new_data == 'true' || inputs.force)
+        run: python -m pe_monitor send
+
+      - name: Commit report state (and hosted charts only before private cutover)
+        if: ${{ !inputs.private_dry_run && (steps.check.outputs.new_data == 'true' || inputs.force) }}
         run: |
           git config user.name  "pe-monitor-bot"
           git config user.email "actions@github.com"
           # keep only the most recent 14 days of charts to avoid bloat
-          ls -1dt charts/*/ 2>/dev/null | tail -n +15 | xargs -r rm -rf
-          git add charts state
+          if [ "$CHART_MODE" = "url" ]; then ls -1dt charts/*/ 2>/dev/null | tail -n +15 | xargs -r rm -rf; fi
+          git add state
+          if [ "$CHART_MODE" = "url" ]; then git add charts; fi
           if git diff --staged --quiet; then
             echo "nothing to commit"
           else
@@ -71,10 +101,10 @@ jobs:
             for i in 1 2 3 4; do git push && break || sleep $((2**i)); done
           fi
 
-      - name: Send email
-        if: steps.check.outputs.new_data == 'true' || inputs.force
+      - name: Send existing hosted edition
+        if: vars.PE_PRIVATE_MODE != 'true' && !inputs.private_dry_run && (steps.check.outputs.new_data == 'true' || inputs.force)
         run: python -m pe_monitor send
 
       - name: No new data
-        if: steps.check.outputs.new_data != 'true' && ! inputs.force
+        if: steps.check.outputs.new_data != 'true' && !inputs.force && !inputs.private_dry_run
         run: echo "Dashboard asof unchanged (${{ steps.check.outputs.asof }}); nothing to send."
