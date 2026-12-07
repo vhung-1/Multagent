@@ -4,6 +4,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+import json
+import os
+from pathlib import Path
+
 import requests
 
 TIMEOUT = 30
@@ -34,14 +38,23 @@ def _get_json(url: str) -> Any:
 
 def fetch_asof(base_url: str) -> str:
     """Cheap freshness probe: read just the snapshot date from api.json (~5KB)."""
+    if root := os.environ.get("PE_SOURCE_DIR"):
+        with (Path(root) / "data.json").open(encoding="utf-8") as src:
+            return json.load(src)["asof"]
     base = base_url.rstrip("/") + "/"
     return _get_json(base + "api.json")["asof"]
 
 
 def load_dashboard(base_url: str) -> Dashboard:
     base = base_url.rstrip("/") + "/"
-    data = _get_json(base + "data.json")
-    pairs = _get_json(base + "q_pairs.json")
+    if root := os.environ.get("PE_SOURCE_DIR"):
+        with (Path(root) / "data.json").open(encoding="utf-8") as src:
+            data = json.load(src)
+        with (Path(root) / "q_pairs.json").open(encoding="utf-8") as src:
+            pairs = json.load(src)
+    else:
+        data = _get_json(base + "data.json")
+        pairs = _get_json(base + "q_pairs.json")
     return Dashboard(
         asof=data["asof"],
         dates=data["dates"],
